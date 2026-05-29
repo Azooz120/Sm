@@ -1,0 +1,435 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>LLM API Integration Test</title>
+<style>
+  *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+  :root {
+    --bg: #0f1117; --surface: #1a1d27; --border: #2a2d3a;
+    --teal: #4ec9b0; --red: #f44747; --yellow: #dcdcaa;
+    --blue: #569cd6; --purple: #c084fc; --grey: #858585;
+    --text: #d4d4d4;
+  }
+  body { background: var(--bg); color: var(--text); font-family: 'Segoe UI', system-ui, sans-serif; font-size: 14px; padding: 24px; }
+  h1 { font-size: 18px; font-weight: 600; color: #fff; margin-bottom: 4px; }
+  .sub { color: var(--grey); font-size: 12px; margin-bottom: 24px; }
+
+  .providers { display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 16px; }
+
+  .card {
+    background: var(--surface); border: 1px solid var(--border);
+    border-radius: 10px; padding: 16px; display: flex; flex-direction: column; gap: 10px;
+  }
+  .card-header { display: flex; align-items: center; gap: 8px; }
+  .card-title { font-weight: 600; font-size: 15px; }
+  .badge {
+    font-size: 10px; padding: 2px 7px; border-radius: 20px; font-weight: 600;
+    background: var(--border); color: var(--grey);
+  }
+  .badge.ok  { background: #1a3a2a; color: var(--teal); }
+  .badge.err { background: #3a1a1a; color: var(--red); }
+  .badge.run { background: #1a2a3a; color: var(--blue); }
+
+  label { font-size: 11px; color: var(--grey); display: block; margin-bottom: 3px; }
+  input[type=text], input[type=password] {
+    width: 100%; background: var(--bg); border: 1px solid var(--border);
+    border-radius: 6px; padding: 6px 10px; color: var(--text); font-size: 13px;
+    outline: none;
+  }
+  input:focus { border-color: var(--teal); }
+
+  .row { display: flex; gap: 6px; }
+  button {
+    padding: 6px 14px; border-radius: 6px; border: none; cursor: pointer;
+    font-size: 12px; font-weight: 600; transition: opacity .15s;
+  }
+  button:hover { opacity: .85; }
+  button:disabled { opacity: .4; cursor: default; }
+  .btn-run  { background: var(--teal);   color: #000; flex: 1; }
+  .btn-save { background: var(--border); color: var(--text); }
+  .btn-clear { background: transparent; border: 1px solid var(--border); color: var(--grey); }
+
+  .log {
+    background: var(--bg); border: 1px solid var(--border); border-radius: 6px;
+    padding: 10px; font-family: monospace; font-size: 11px; line-height: 1.6;
+    max-height: 180px; overflow-y: auto; white-space: pre-wrap; word-break: break-all;
+    min-height: 60px; color: var(--grey);
+  }
+  .log .ok   { color: var(--teal); }
+  .log .err  { color: var(--red); }
+  .log .info { color: var(--blue); }
+  .log .warn { color: var(--yellow); }
+  .log .dim  { color: var(--grey); }
+
+  .metrics {
+    display: flex; gap: 12px; flex-wrap: wrap;
+  }
+  .metric { font-size: 11px; }
+  .metric span { color: #fff; font-weight: 600; }
+
+  .divider { border: none; border-top: 1px solid var(--border); }
+
+  .gemini-card { border-color: #3a3a1a; }
+  .openai-card  { border-color: #1a3a1a; }
+  .claude-card  { border-color: #2a1a3a; }
+  .ollama-card       { border-color: #1a2a3a; }
+  .openrouter-card   { border-color: #3a1a0a; }
+
+  .section-title { font-size: 11px; font-weight: 600; color: var(--grey); text-transform: uppercase; letter-spacing: .08em; margin: 20px 0 10px; }
+
+  .payload-box {
+    background: var(--bg); border: 1px solid var(--border); border-radius: 6px;
+    padding: 8px 10px; font-family: monospace; font-size: 10px; color: var(--grey);
+    white-space: pre-wrap; word-break: break-all; max-height: 120px; overflow-y: auto;
+  }
+</style>
+</head>
+<body>
+
+<h1>LLM API Integration Test</h1>
+<p class="sub">Fires a real minimal API call to each provider. Shows request payload, token usage, and raw response. Keys stored in localStorage — same keys your main app uses.</p>
+
+<div class="providers" id="cards"></div>
+
+<script>
+const AKEY = 'mcq_apikey_v3_';
+const TEST_PROMPT = 'Reply with exactly: {"ok":true}';
+const TEST_MSGS   = [{ role: 'user', content: TEST_PROMPT }];
+
+const PROVIDERS = [
+  {
+    id: 'gemini',
+    label: 'Gemini',
+    cls: 'gemini-card',
+    placeholder: 'AIza…',
+    defaultModel: 'gemini-2.0-flash',
+    async call(key, model) {
+      const body = {
+        contents: [{ role:'user', parts:[{ text: TEST_PROMPT }] }],
+        generationConfig: { temperature: 0, maxOutputTokens: 30 }
+      };
+      const payloadStr = JSON.stringify(body, null, 2);
+      const url = `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${key}`;
+      const t0 = Date.now();
+      const r = await fetch(url, { method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify(body) });
+      const ms = Date.now() - t0;
+      const data = await r.json();
+      if (!r.ok) throw { status: r.status, msg: data?.error?.message || JSON.stringify(data), payload: payloadStr, ms };
+      const text = data.candidates?.[0]?.content?.parts?.[0]?.text || '';
+      const usage = data.usageMetadata || {};
+      return { text, ms, payloadStr,
+        inputTokens:  usage.promptTokenCount     || '?',
+        outputTokens: usage.candidatesTokenCount || '?',
+      };
+    }
+  },
+  {
+    id: 'openai',
+    label: 'OpenAI',
+    cls: 'openai-card',
+    placeholder: 'sk-…',
+    defaultModel: 'gpt-4o-mini',
+    async call(key, model) {
+      const body = { model, temperature:0, max_tokens:30, messages: TEST_MSGS };
+      const payloadStr = JSON.stringify(body, null, 2);
+      const t0 = Date.now();
+      const r = await fetch('https://api.openai.com/v1/chat/completions', {
+        method:'POST',
+        headers:{'Content-Type':'application/json','Authorization':`Bearer ${key}`},
+        body: JSON.stringify(body)
+      });
+      const ms = Date.now() - t0;
+      const data = await r.json();
+      if (!r.ok) throw { status: r.status, msg: data?.error?.message || JSON.stringify(data), payload: payloadStr, ms };
+      const text = data.choices?.[0]?.message?.content || '';
+      const usage = data.usage || {};
+      return { text, ms, payloadStr,
+        inputTokens:  usage.prompt_tokens     || '?',
+        outputTokens: usage.completion_tokens || '?',
+      };
+    }
+  },
+  {
+    id: 'claude',
+    label: 'Claude',
+    cls: 'claude-card',
+    placeholder: 'sk-ant-…',
+    defaultModel: 'claude-haiku-4-5-20251001',
+    async call(key, model) {
+      const body = { model, max_tokens: 30, messages: TEST_MSGS };
+      const payloadStr = JSON.stringify(body, null, 2);
+      const t0 = Date.now();
+      const r = await fetch('https://api.anthropic.com/v1/messages', {
+        method:'POST',
+        headers:{
+          'Content-Type':'application/json',
+          'x-api-key': key,
+          'anthropic-version':'2023-06-01',
+          'anthropic-dangerous-direct-browser-access':'true'
+        },
+        body: JSON.stringify(body)
+      });
+      const ms = Date.now() - t0;
+      const data = await r.json();
+      if (!r.ok) throw { status: r.status, msg: data?.error?.message || JSON.stringify(data), payload: payloadStr, ms };
+      const text = data.content?.[0]?.text || '';
+      const usage = data.usage || {};
+      return { text, ms, payloadStr,
+        inputTokens:  usage.input_tokens  || '?',
+        outputTokens: usage.output_tokens || '?',
+      };
+    }
+  },
+  {
+    id: 'openrouter',
+    label: 'OpenRouter (Free)',
+    cls: 'openrouter-card',
+    placeholder: 'sk-or-v1-…',
+    defaultModel: 'meta-llama/llama-3.3-8b-instruct:free',
+    async call(key, model) {
+      const body = { model, temperature: 0, max_tokens: 30, messages: TEST_MSGS };
+      const payloadStr = JSON.stringify(body, null, 2);
+      const t0 = Date.now();
+      const r = await fetch('https://openrouter.ai/api/v1/chat/completions', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'Authorization': `Bearer ${key}`,
+          'HTTP-Referer': window.location.href,
+          'X-Title': 'MCQ API Test',
+        },
+        body: JSON.stringify(body)
+      });
+      const ms = Date.now() - t0;
+      const data = await r.json();
+      if (!r.ok) throw { status: r.status, msg: data?.error?.message || JSON.stringify(data), payload: payloadStr, ms };
+      const text = data.choices?.[0]?.message?.content || '';
+      const usage = data.usage || {};
+      return { text, ms, payloadStr,
+        inputTokens: usage.prompt_tokens || '?',
+        outputTokens: usage.completion_tokens || '?',
+      };
+    }
+  },
+  {
+    id: 'ollama',
+    label: 'Ollama',
+    cls: 'ollama-card',
+    placeholder: 'No key needed',
+    defaultModel: 'llama3.2',
+    async call(key, model) {
+      const body = { model, stream:false, options:{ temperature:0, num_predict:30 }, messages: TEST_MSGS };
+      const payloadStr = JSON.stringify(body, null, 2);
+      const t0 = Date.now();
+      const r = await fetch('http://localhost:11434/api/chat', {
+        method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify(body)
+      });
+      const ms = Date.now() - t0;
+      const data = await r.json();
+      if (!r.ok) throw { status: r.status, msg: data?.error || JSON.stringify(data), payload: payloadStr, ms };
+      const text = data.message?.content || '';
+      return { text, ms, payloadStr, inputTokens: data.prompt_eval_count||'?', outputTokens: data.eval_count||'?' };
+    }
+  }
+];
+
+function getKey(id) { return localStorage.getItem(AKEY + id) || ''; }
+function setKey(id, v) { if (v) localStorage.setItem(AKEY + id, v); }
+
+function buildCard(p) {
+  const el = document.createElement('div');
+  el.className = `card ${p.cls}`;
+  el.id = `card-${p.id}`;
+  el.innerHTML = `
+    <div class="card-header">
+      <div class="card-title">${p.label}</div>
+      <div class="badge" id="badge-${p.id}">idle</div>
+    </div>
+    <hr class="divider">
+    ${p.id !== 'ollama' ? `
+    <div>
+      <label>API Key</label>
+      <div class="row">
+        <input type="password" id="key-${p.id}" placeholder="${p.placeholder}" value="${getKey(p.id) ? '••••••••' : ''}">
+        <button class="btn-save" onclick="saveKey('${p.id}')">Save</button>
+        <button class="btn-clear" onclick="clearKey('${p.id}')">✕</button>
+      </div>
+    </div>` : ''}
+    <div>
+      <label>Model</label>
+      <input type="text" id="model-${p.id}" value="${p.defaultModel}">
+    </div>
+    <button class="btn-run" id="run-${p.id}" onclick="runTest('${p.id}')">▶ Run Test</button>
+    <div class="metrics" id="metrics-${p.id}" style="display:none">
+      <div class="metric">⏱ <span id="ms-${p.id}">—</span> ms</div>
+      <div class="metric">↑ <span id="in-${p.id}">—</span> input tokens</div>
+      <div class="metric">↓ <span id="out-${p.id}">—</span> output tokens</div>
+    </div>
+    <div class="log" id="log-${p.id}"><span class="dim">Waiting for test…</span></div>
+    <div id="payload-wrap-${p.id}" style="display:none">
+      <div class="section-title">Request Payload</div>
+      <div class="payload-box" id="payload-${p.id}"></div>
+    </div>
+  `;
+  return el;
+}
+
+function saveKey(id) {
+  const input = document.getElementById(`key-${id}`);
+  const v = input.value.trim();
+  if (!v || v === '••••••••') return;
+  setKey(id, v);
+  input.value = '••••••••';
+  appendLog(id, 'Key saved.', 'ok');
+}
+
+function clearKey(id) {
+  localStorage.removeItem(AKEY + id);
+  document.getElementById(`key-${id}`).value = '';
+  appendLog(id, 'Key cleared.', 'warn');
+}
+
+function setBadge(id, text, cls) {
+  const b = document.getElementById(`badge-${id}`);
+  b.textContent = text;
+  b.className = `badge ${cls}`;
+}
+
+function appendLog(id, msg, cls = 'dim') {
+  const log = document.getElementById(`log-${id}`);
+  if (log.querySelector('.dim')?.textContent === 'Waiting for test…') log.innerHTML = '';
+  const line = document.createElement('span');
+  line.className = cls;
+  line.textContent = msg + '\n';
+  log.appendChild(line);
+  log.scrollTop = log.scrollHeight;
+}
+
+function clearLog(id) {
+  document.getElementById(`log-${id}`).innerHTML = '';
+}
+
+async function runTest(id) {
+  const p = PROVIDERS.find(x => x.id === id);
+  const btn = document.getElementById(`run-${id}`);
+  btn.disabled = true;
+  clearLog(id);
+  setBadge(id, 'running…', 'run');
+
+  const key = id === 'ollama' ? '' : (
+    document.getElementById(`key-${id}`).value.trim() === '••••••••'
+      ? getKey(id)
+      : document.getElementById(`key-${id}`).value.trim() || getKey(id)
+  );
+  const model = document.getElementById(`model-${id}`).value.trim();
+
+  appendLog(id, `Provider : ${id}`, 'info');
+  appendLog(id, `Model    : ${model}`, 'info');
+  if (id !== 'ollama') {
+    appendLog(id, `Key      : ${key ? key.slice(0,6)+'…'+key.slice(-3) : 'MISSING'}`, key ? 'info' : 'err');
+    if (!key) {
+      appendLog(id, '✗ No API key — save one above first.', 'err');
+      setBadge(id, 'no key', 'err');
+      btn.disabled = false;
+      return;
+    }
+  }
+  appendLog(id, `Prompt   : "${TEST_PROMPT}"`, 'dim');
+  appendLog(id, '──────────────────────────', 'dim');
+
+  try {
+    const result = await p.call(key, model);
+
+    // Show payload
+    document.getElementById(`payload-wrap-${id}`).style.display = '';
+    document.getElementById(`payload-${id}`).textContent = result.payloadStr;
+
+    // Show metrics
+    const mWrap = document.getElementById(`metrics-${id}`);
+    mWrap.style.display = 'flex';
+    document.getElementById(`ms-${id}`).textContent  = result.ms;
+    document.getElementById(`in-${id}`).textContent  = result.inputTokens;
+    document.getElementById(`out-${id}`).textContent = result.outputTokens;
+
+    appendLog(id, `✓ Response: ${result.text}`, 'ok');
+    appendLog(id, `✓ ${result.inputTokens} input tokens | ${result.outputTokens} output tokens | ${result.ms}ms`, 'ok');
+    setBadge(id, '✓ ok', 'ok');
+
+  } catch(e) {
+    if (e.payload) {
+      document.getElementById(`payload-wrap-${id}`).style.display = '';
+      document.getElementById(`payload-${id}`).textContent = e.payload;
+    }
+    if (e.ms) {
+      document.getElementById(`metrics-${id}`).style.display = 'flex';
+      document.getElementById(`ms-${id}`).textContent = e.ms;
+    }
+    appendLog(id, `✗ HTTP ${e.status||'?'}: ${e.msg || e}`, 'err');
+    if (String(e.msg).includes('quota') || String(e.msg).includes('429')) {
+      appendLog(id, '  → Quota exceeded. Check billing or switch model.', 'warn');
+    }
+    if (String(e.msg).includes('API key') || String(e.msg).includes('auth')) {
+      appendLog(id, '  → Invalid or missing API key.', 'warn');
+    }
+    setBadge(id, '✗ failed', 'err');
+  }
+
+  btn.disabled = false;
+}
+
+// Build UI
+const container = document.getElementById('cards');
+PROVIDERS.forEach(p => container.appendChild(buildCard(p)));
+
+// Auto-fetch free models for OpenRouter card
+(async () => {
+  try {
+    const r = await fetch('https://openrouter.ai/api/v1/models');
+    const data = await r.json();
+    const free = data.data
+      .filter(m => String(m.pricing?.prompt) === '0' && m.id.endsWith(':free'))
+      .sort((a,b) => a.id.localeCompare(b.id))
+      .slice(0, 12);
+    const sel = document.getElementById('model-openrouter');
+    sel.outerHTML = `<select id="model-openrouter" style="width:100%;background:#0f1117;border:1px solid #2a2d3a;border-radius:6px;padding:6px 10px;color:#d4d4d4;font-size:13px">
+      ${free.map(m => `<option value="${m.id}">${m.id}</option>`).join('')}
+    </select>`;
+  } catch(e) {
+    const el = document.getElementById('model-openrouter');
+    if (el) el.placeholder = 'paste model id e.g. google/gemma-3-12b-it:free';
+  }
+})();
+
+// After building, add live model fetch hint under openrouter
+async function fetchORModels() {
+  try {
+    const r = await fetch('https://openrouter.ai/api/v1/models');
+    const data = await r.json();
+    const free = data.data
+      .filter(m => String(m.pricing?.prompt) === '0' && m.id.endsWith(':free'))
+      .sort((a,b) => a.id.localeCompare(b.id))
+      .slice(0, 8);
+    const sel = document.getElementById('model-openrouter');
+    sel.value = free[0]?.id || sel.value;
+    // Replace with datalist
+    const dl = document.createElement('datalist');
+    dl.id = 'or-models-list';
+    free.forEach(m => {
+      const opt = document.createElement('option');
+      opt.value = m.id;
+      opt.textContent = m.name;
+      dl.appendChild(opt);
+    });
+    document.body.appendChild(dl);
+    sel.setAttribute('list', 'or-models-list');
+    appendLog('openrouter', 'Live free models loaded — ' + free.length + ' available. Click model field to see options.', 'ok');
+  } catch(e) {
+    appendLog('openrouter', 'Could not fetch live models: ' + e.message, 'warn');
+  }
+}
+fetchORModels();
+</script>
+</body>
+</html>
